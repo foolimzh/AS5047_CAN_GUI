@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AS5047P Multi-Node CAN Configurator</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-dark: #0b1220;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0; padding: 20px; background: var(--bg); color: var(--text);
+      max-width: 1120px; margin-inline: auto;
+    }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 18px; gap: 12px; flex-wrap: wrap;
+      background: var(--panel); border: 1px solid var(--border);
+      padding: 14px 18px; border-radius: 10px;
+    }
+    h1 { margin: 0; font-size: 1.25rem; }
+    .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .status-pill {
+      padding: 6px 12px; border-radius: 999px; font-size: 0.82rem;
+      background: #334155; color: var(--muted); font-weight: 600;
+    }
+    .status-pill.connected { background: rgba(34, 197, 94, 0.18); color: var(--ok); }
+    button {
+      padding: 8px 13px; border: none; border-radius: 6px; cursor: pointer;
+      font-weight: 600; font-size: 0.85rem; background: var(--accent); color: #0f172a;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary { background: #334155; color: var(--text); }
+    button.warn { background: var(--warn); color: #0f172a; }
+    button.danger { background: var(--err); color: #fff; }
+    input {
+      flex: 1; min-width: 0; padding: 7px 9px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--panel-dark); color: var(--text);
+      font-size: 0.88rem;
+    }
+
+    /* Dynamic Node Cards Grid */
+    .nodes-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(315px, 1fr));
+      gap: 16px; margin-bottom: 18px;
+    }
+    .node-card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 10px; padding: 15px; display: flex; flex-direction: column; gap: 11px;
+    }
+    .node-card.local { border-color: var(--accent); }
+    .node-card.stale { opacity: 0.65; }
+    .card-top {
+      display: flex; justify-content: space-between; align-items: center;
+      border-bottom: 1px solid var(--border); padding-bottom: 8px;
+    }
+    .node-title { font-size: 1.05rem; font-weight: 700; color: var(--accent); }
+    .badge {
+      font-size: 0.72rem; font-weight: 700; padding: 3px 8px; border-radius: 999px;
+      text-transform: uppercase;
+    }
+    .badge.local { background: rgba(56, 189, 248, 0.18); color: var(--accent); }
+    .badge.remote { background: rgba(34, 197, 94, 0.18); color: var(--ok); }
+    .badge.stale { background: rgba(239, 68, 68, 0.18); color: var(--err); }
+
+    .metrics {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+      background: var(--panel-dark); padding: 10px; border-radius: 8px;
+    }
+    .metrics div span { display: block; font-size: 0.72rem; color: var(--muted); }
+    .metrics div strong { font-size: 0.95rem; }
+    .sub-info {
+      font-size: 0.78rem; color: var(--muted); min-height: 1.1em;
+    }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .row label { width: 72px; font-size: 0.82rem; color: var(--muted); }
+
+    .empty-state {
+      grid-column: 1 / -1; text-align: center; padding: 36px 20px;
+      background: var(--panel); border: 1px dashed var(--border);
+      border-radius: 10px; color: var(--muted);
+    }
+
+    /* Serial Console Panel */
+    .console-card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 10px; padding: 15px;
+    }
+    .log-controls {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 8px; gap: 8px; flex-wrap: wrap;
+    }
+    #log {
+      width: 100%; height: 220px; background: #020617; color: #cbd5e1;
+      border: 1px solid var(--border); border-radius: 8px; padding: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.79rem;
+      overflow-y: auto; white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>AS5047P Multi-Node CAN Configurator</h1>
+      <small style="color: var(--muted);">Auto-discovers active CAN IDs & calibrates nodes over USB + CAN</small>
+    </div>
+    <div class="toolbar">
+      <span id="connStatus" class="status-pill">Disconnected</span>
+      <button id="btnZeroAll" class="warn" disabled>Zero All Nodes</button>
+      <button id="btnRefresh" class="secondary" disabled>Read Local (GET)</button>
+      <button id="btnClearCards" class="secondary" disabled>Reset Cards</button>
+      <button id="btnConnect">Connect USB</button>
+    </div>
+  </header>
+
+  <!-- Dynamically populated per-node cards -->
+  <div id="nodesGrid" class="nodes-grid">
+    <div class="empty-state">
+      Connect Module A over USB to automatically discover local and remote AS5047P CAN nodes.
+    </div>
+  </div>
+
+  <!-- Raw Command & Serial Log -->
+  <div class="console-card">
+    <div class="log-controls">
+      <strong style="font-size: 0.9rem; color: var(--accent);">Serial Monitor & CAN ACKs</strong>
+      <div style="display: flex; gap: 10px; align-items: center;">
+        <label style="font-size: 0.8rem; color: var(--muted);">
+          <input type="checkbox" id="chkShowTelemetry" /> Show continuous angle stream
+        </label>
+        <button id="btnClearLog" class="secondary">Clear Log</button>
+      </div>
+    </div>
+    <div class="row" style="margin-bottom: 8px;">
+      <input id="rawCmdInput" type="text" placeholder="Send raw command (e.g., GET or REMOTE_ZERO_NOW 0x602)" />
+      <button id="btnSendRaw" disabled>Send</button>
+    </div>
+    <div id="log"></div>
+  </div>
+
+  <script>
+    let port = null;
+    let reader = null;
+    let writer = null;
+    let keepReading = false;
+
+    // Map<string, NodeState> keyed by normalized hex ID e.g. "0x601"
+    const nodes = new Map();
+    let localNodeId = null;
+
+    const el = (id) => document.getElementById(id);
+    const toolbarButtons = ["btnZeroAll", "btnRefresh", "btnClearCards", "btnSendRaw"];
+
+    function normId(idStr) {
+      const val = parseInt(idStr, 16);
+      if (Number.isNaN(val)) return idStr.toUpperCase();
+      return "0x" + val.toString(16).toUpperCase().padStart(3, "0");
+    }
+
+    function setConnectedUI(connected) {
+      el("connStatus").textContent = connected ? "Connected (115200)" : "Disconnected";
+      el("connStatus").classList.toggle("connected", connected);
+      el("btnConnect").textContent = connected ? "Disconnect" : "Connect USB";
+      toolbarButtons.forEach((id) => (el(id).disabled = !connected));
+    }
+
+    function appendLog(text) {
+      const logBox = el("log");
+      logBox.textContent += text + "\n";
+      if (logBox.textContent.length > 25000) {
+        logBox.textContent = logBox.textContent.slice(-18000);
+      }
+      logBox.scrollTop = logBox.scrollHeight;
+    }
+
+    function getOrCreateNode(idHex, isLocal = false) {
+      const key = normId(idHex);
+      if (!nodes.has(key)) {
+        nodes.set(key, {
+          id: key,
+          isLocal,
+          deg: "--",
+          raw: "--",
+          offset: "--",
+          filter: "100",
+          health: isLocal ? "Waiting telemetry..." : "Active on CAN bus",
+          lastSeen: Date.now()
+        });
+        renderCards();
+      }
+      const node = nodes.get(key);
+      if (isLocal) {
+        node.isLocal = true;
+        localNodeId = key;
+      }
+      node.lastSeen = Date.now();
+      return node;
+    }
+
+    function updateCardValues(node) {
+      const card = document.querySelector(`[data-node-id="${node.id}"]`);
+      if (!card) {
+        renderCards();
+        return;
+      }
+      card.querySelector(".val-deg").textContent = node.deg;
+      card.querySelector(".val-raw").textContent = node.raw;
+      card.querySelector(".val-offset").textContent = node.offset;
+      card.querySelector(".sub-info").textContent = node.health;
+
+      const badge = card.querySelector(".badge");
+      badge.className = "badge " + (node.isLocal ? "local" : "remote");
+      badge.textContent = node.isLocal ? "USB Local" : "CAN Remote";
+      card.classList.remove("stale");
+    }
+
+    function renderCards() {
+      const grid = el("nodesGrid");
+      if (nodes.size === 0) {
+        grid.innerHTML = `<div class="empty-state">
+          ${port ? "Listening for AS5047P nodes on USB & CAN..." : "Connect Module A over USB to automatically discover local and remote AS5047P CAN nodes."}
+        </div>`;
+        return;
+      }
+
+      // Sort cards numerically by CAN ID
+      const sorted = Array.from(nodes.values()).sort(
+        (a, b) => parseInt(a.id, 16) - parseInt(b.id, 16)
+      );
+
+      grid.innerHTML = sorted.map((n) => `
+        <div class="node-card ${n.isLocal ? "local" : ""}" data-node-id="${n.id}">
+          <div class="card-top">
+            <span class="node-title">Node ${n.id}</span>
+            <span class="badge ${n.isLocal ? "local" : "remote"}">
+              ${n.isLocal ? "USB Local" : "CAN Remote"}
+            </span>
+          </div>
+
+          <div class="metrics">
+            <div><span>Angle</span><strong class="val-deg">${n.deg}</strong></div>
+            <div><span>Counts (14b)</span><strong class="val-raw">${n.raw}</strong></div>
+            <div><span>Zero Offset</span><strong class="val-offset">${n.offset}</strong></div>
+          </div>
+
+          <div class="sub-info">${n.health}</div>
+
+          <button class="warn" onclick="zeroNode('${n.id}')">
+            Zero Current Angle (${n.id})
+          </button>
+
+          <div class="row">
+            <label>New ID</label>
+            <input id="inp-id-${n.id}" type="text" value="${n.id}" placeholder="0x604" />
+            <button onclick="setNodeId('${n.id}')">Set ID</button>
+          </div>
+
+          <div class="row">
+            <label>Filter %</label>
+            <input id="inp-flt-${n.id}" type="number" min="1" max="100" value="${n.filter}" />
+            <button class="secondary" onclick="setNodeFilter('${n.id}')">Set</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    // Periodically mark remote nodes stale if no CAN frame received for > 1.5s
+    setInterval(() => {
+      const now = Date.now();
+      nodes.forEach((n) => {
+        if (!n.isLocal && now - n.lastSeen > 1500) {
+          const card = document.querySelector(`[data-node-id="${n.id}"]`);
+          if (card) {
+            card.classList.add("stale");
+            const badge = card.querySelector(".badge");
+            badge.className = "badge stale";
+            badge.textContent = "Offline / Stale";
+          }
+        }
+      });
+    }, 500);
+
+    function parseIncomingLine(line) {
+      // 1. Local config response: CFG,ID=0x601,OFFSET=4948,FILTER=100
+      if (line.startsWith("CFG,")) {
+        const idM = line.match(/ID=(0x[0-9A-Fa-f]+)/);
+        const offM = line.match(/OFFSET=(\d+)/);
+        const fltM = line.match(/FILTER=(\d+)/);
+        if (idM) {
+          const node = getOrCreateNode(idM[1], true);
+          if (offM) node.offset = offM[1];
+          if (fltM) {
+            node.filter = fltM[1];
+            const fltInp = el(`inp-flt-${node.id}`);
+            if (fltInp) fltInp.value = fltM[1];
+          }
+          updateCardValues(node);
+        }
+        appendLog(line);
+        return;
+      }
+
+      // 2. Local telemetry line:
+      // ID: 0x601 | Raw: 3020 | Zeroed: 624 | Filtered: 624 (13.71 deg) | Filter: 100% | AGC: 102/255 [OK] | ERRFL: NONE | ParErr: 0
+      if (line.startsWith("ID: ")) {
+        const idM = line.match(/ID:\s*(0x[0-9A-Fa-f]+)/);
+        const filtRawM = line.match(/Filtered:\s*(\d+)\s*\(([0-9.]+)\s*deg\)/);
+        const fltPctM = line.match(/Filter:\s*(\d+)%/);
+        const agcM = line.match(/AGC:\s*(\d+\/255\s*\[[^\]]+\])/);
+        if (idM) {
+          const node = getOrCreateNode(idM[1], true);
+          if (filtRawM) {
+            node.raw = filtRawM[1];
+            node.deg = filtRawM[2] + "°";
+          }
+          if (fltPctM) node.filter = fltPctM[1];
+          if (agcM) node.health = `AGC ${agcM[1]} | Filter ${node.filter}%`;
+          updateCardValues(node);
+        }
+        if (el("chkShowTelemetry").checked) appendLog(line);
+        return;
+      }
+
+      // 3. Remote CAN frame forwarded by Module A:
+      // CAN_RX,ID=0x602,ANGLE=1234,DEG=27.11
+      if (line.startsWith("CAN_RX,")) {
+        const idM = line.match(/ID=(0x[0-9A-Fa-f]+)/);
+        const angM = line.match(/ANGLE=(\d+)/);
+        const degM = line.match(/DEG=([0-9.]+)/);
+        if (idM) {
+          const node = getOrCreateNode(idM[1], false);
+          if (angM) node.raw = angM[1];
+          if (degM) node.deg = degM[1] + "°";
+          node.health = `CAN bus active | Filter ${node.filter}%`;
+          updateCardValues(node);
+        }
+        if (el("chkShowTelemetry").checked) appendLog(line);
+        return;
+      }
+
+      // 4. Remote CAN ACK response:
+      // [CAN ACK] CMD=0xA7 STATUS=0x00 NODE=0x602 VAL=4948 (0x1354)
+      if (line.startsWith("[CAN ACK]")) {
+        const cmdM = line.match(/CMD=(0x[0-9A-Fa-f]+)/);
+        const statM = line.match(/STATUS=(0x[0-9A-Fa-f]+)/);
+        const nodeM = line.match(/NODE=(0x[0-9A-Fa-f]+)/);
+        const valM = line.match(/VAL=(\d+)/);
+
+        if (nodeM && statM && statM[1].toUpperCase() === "0X00") {
+          const ackId = normId(nodeM[1]);
+          const cmd = cmdM ? cmdM[1].toUpperCase() : "";
+          const val = valM ? valM[1] : "";
+
+          if (cmd === "0XA7") {
+            const node = getOrCreateNode(ackId, false);
+            node.offset = val;
+            updateCardValues(node);
+          } else if (cmd === "0XA6") {
+            const node = getOrCreateNode(ackId, false);
+            node.filter = val;
+            const fltInp = el(`inp-flt-${node.id}`);
+            if (fltInp) fltInp.value = val;
+            updateCardValues(node);
+          } else if (cmd === "0XA5") {
+            // Node changed its CAN ID; remove old card if it existed so new ID takes over cleanly
+            nodes.clear();
+            if (localNodeId) getOrCreateNode(localNodeId, true);
+            renderCards();
+            sendCommand("GET");
+          }
+        }
+        appendLog(line);
+        return;
+      }
+
+      // 5. Local ZERO_NOW confirmation: OK,ZERO_NOW=4948
+      if (line.startsWith("OK,ZERO_NOW=") && localNodeId) {
+        const node = getOrCreateNode(localNodeId, true);
+        node.offset = line.split("=")[1];
+        updateCardValues(node);
+      }
+
+      appendLog(line);
+    }
+
+    async function sendCommand(cmd) {
+      if (!writer) return;
+      const trimmed = cmd.trim();
+      if (!trimmed) return;
+      appendLog("> " + trimmed);
+      await writer.write(trimmed + "\n");
+    }
+
+    // Per-card actions
+    window.zeroNode = async (id) => {
+      const node = nodes.get(id);
+      if (node && node.isLocal) {
+        await sendCommand("ZERO_NOW");
+      } else {
+        await sendCommand(`REMOTE_ZERO_NOW ${id}`);
+      }
+    };
+
+    window.setNodeId = async (oldId) => {
+      const input = el(`inp-id-${oldId}`);
+      if (!input) return;
+      const newId = normId(input.value);
+      const node = nodes.get(oldId);
+      if (node && node.isLocal) {
+        nodes.delete(oldId);
+        await sendCommand(`SET_ID ${newId}`);
+        setTimeout(() => sendCommand("GET"), 100);
+      } else {
+        await sendCommand(`REMOTE_SET_ID ${oldId} ${newId}`);
+        nodes.delete(oldId);
+        renderCards();
+      }
+    };
+
+    window.setNodeFilter = async (id) => {
+      const input = el(`inp-flt-${id}`);
+      if (!input) return;
+      const pct = input.value;
+      const node = nodes.get(id);
+      if (node && node.isLocal) {
+        await sendCommand(`SET_FILTER ${pct}`);
+        setTimeout(() => sendCommand("GET"), 100);
+      } else {
+        await sendCommand(`REMOTE_SET_FILTER ${id} ${pct}`);
+      }
+    };
+
+    // Zero All Nodes (Local + every active remote CAN node)
+    el("btnZeroAll").addEventListener("click", async () => {
+      const allNodes = Array.from(nodes.values());
+      if (allNodes.length === 0) return;
+      appendLog("[UI] Zeroing all discovered nodes...");
+      let delayMs = 0;
+      for (const n of allNodes) {
+        setTimeout(() => {
+          if (n.isLocal) sendCommand("ZERO_NOW");
+          else sendCommand(`REMOTE_ZERO_NOW ${n.id}`);
+        }, delayMs);
+        delayMs += 120; // Stagger frames so CAN TX queue never spikes
+      }
+    });
+
+    async function readLoop() {
+      let buffer = "";
+      try {
+        while (keepReading) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value) {
+            buffer += value;
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop();
+            for (const line of lines) {
+              if (line.trim().length > 0) parseIncomingLine(line.trim());
+            }
+          }
+        }
+      } catch (err) {
+        if (keepReading) appendLog("[Serial Read Error] " + err.message);
+      }
+    }
+
+    async function connectSerial() {
+      if (!("serial" in navigator)) {
+        alert("Web Serial API is not supported in this browser. Use Chrome or Edge.");
+        return;
+      }
+      try {
+        port = await navigator.serial.requestPort();
+        await port.open({ baudRate: 115200 });
+
+        const textEncoder = new TextEncoderStream();
+        textEncoder.readable.pipeTo(port.writable);
+        writer = textEncoder.writable.getWriter();
+
+        const textDecoder = new TextDecoderStream();
+        port.readable.pipeTo(textDecoder.writable);
+        reader = textDecoder.readable.getReader();
+
+        keepReading = true;
+        nodes.clear();
+        localNodeId = null;
+        renderCards();
+        setConnectedUI(true);
+        appendLog("[UI] Connected to ESP32-S3 gateway.");
+        readLoop();
+
+        setTimeout(() => sendCommand("GET"), 250);
+      } catch (err) {
+        appendLog("[Connect Error] " + err.message);
+      }
+    }
+
+    async function disconnectSerial() {
+      keepReading = false;
+      try {
+        if (reader) { await reader.cancel(); reader = null; }
+        if (writer) { await writer.close(); writer = null; }
+        if (port) { await port.close(); port = null; }
+      } catch (_) {}
+      setConnectedUI(false);
+      renderCards();
+      appendLog("[UI] Disconnected.");
+    }
+
+    el("btnConnect").addEventListener("click", () => {
+      if (port) disconnectSerial();
+      else connectSerial();
+    });
+    el("btnRefresh").addEventListener("click", () => sendCommand("GET"));
+    el("btnClearCards").addEventListener("click", () => {
+      nodes.clear();
+      localNodeId = null;
+      renderCards();
+      sendCommand("GET");
+    });
+    el("btnSendRaw").addEventListener("click", () => {
+      sendCommand(el("rawCmdInput").value);
+      el("rawCmdInput").value = "";
+    });
+    el("rawCmdInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") el("btnSendRaw").click();
+    });
+    el("btnClearLog").addEventListener("click", () => (el("log").textContent = ""));
+  </script>
+</body>
+</html>
